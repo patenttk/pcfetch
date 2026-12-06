@@ -7,4 +7,4 @@ shared folder, and prunes what that folder no longer needs. See README.md
 before deploying it.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.2"
