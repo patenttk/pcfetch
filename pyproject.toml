@@ -36,6 +36,10 @@ classifiers = [
 # macOS Keychain work out of the box.
 keyring = ["keyring>=25.7"]
 
+[project.urls]
+Homepage = "https://github.com/patenttk/pcfetch"
+Issues = "https://github.com/patenttk/pcfetch/issues"
+
 [project.scripts]
 pcfetch = "pcfetch.cli:main"
 
@@ -48,8 +52,9 @@ packages = ["pcfetch"]
 [tool.hatch.build.targets.sdist]
 # A real config names the account and where its secrets live, and state/ holds
 # client data. Excluded by name, not only by .gitignore, so building from a
-# configured working copy cannot ship either.
-exclude = ["/.venv", "/state", "/pcfetch.toml", "/dist"]
+# configured working copy cannot ship either. CLAUDE.md is notes for working
+# on the tree, not part of the package.
+exclude = ["/.venv", "/state", "/pcfetch.toml", "/dist", "/CLAUDE.md"]
 
 # pytest runs from this directory with `pythonpath = "."`, so the suite imports
 # the package without installing it. Inside a larger repository this file also

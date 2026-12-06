@@ -1,0 +1,13 @@
+# A real config names the account and where its secrets live; the state
+# directory holds client data (exports in staging, failure screenshots).
+pcfetch.toml
+state/
+
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.DS_Store

@@ -18,7 +18,7 @@ use it at your own risk: read the [disclaimer](#disclaimer) first.
 ## Disclaimer
 
 pcfetch is provided "as is", without warranty of any kind, express or implied,
-as the [MIT License](LICENSE) states. You use it entirely at your own risk. To
+as the [MIT License](https://github.com/patenttk/pcfetch/blob/main/LICENSE) states. You use it entirely at your own risk. To
 the fullest extent the law allows, its authors and copyright holders are not
 liable for any claim, damage or other loss arising from its use or from its
 failure to work, including:
@@ -78,21 +78,27 @@ folder of its own. On a Mac, keep everything (the install, the config, the
 state directory, any `file:` secrets) out of Documents, Desktop and Downloads:
 macOS refuses background jobs access to those.
 
-From the folder holding this README (a clone or a downloaded copy):
+Install from PyPI, and start the config from
+[`pcfetch.example.toml`](https://github.com/patenttk/pcfetch/blob/main/pcfetch.example.toml)
+in the repository:
 
 ```bash
 # macOS / Linux
 python3.12 -m venv /opt/pcfetch/.venv
-/opt/pcfetch/.venv/bin/pip install ".[keyring]"    # drop [keyring] if you won't use keyring: references
-cp pcfetch.example.toml /opt/pcfetch/pcfetch.toml  # then edit it
+/opt/pcfetch/.venv/bin/pip install "pcfetch[keyring]"   # drop [keyring] if you won't use keyring: references
+curl -fsSL -o /opt/pcfetch/pcfetch.toml \
+  https://raw.githubusercontent.com/patenttk/pcfetch/main/pcfetch.example.toml   # then edit it
 ```
 
 ```powershell
 # Windows
 py -3.12 -m venv C:\pcfetch\.venv
-C:\pcfetch\.venv\Scripts\pip install ".[keyring]"
-copy pcfetch.example.toml C:\pcfetch\pcfetch.toml
+C:\pcfetch\.venv\Scripts\pip install "pcfetch[keyring]"
+curl.exe -fsSL -o C:\pcfetch\pcfetch.toml https://raw.githubusercontent.com/patenttk/pcfetch/main/pcfetch.example.toml
 ```
+
+From a clone instead, install with `pip install ".[keyring]"` and copy the
+example from the clone.
 
 ### The browser
 
@@ -344,3 +350,18 @@ python3.12 -m venv .venv
 ```
 
 The suite starts no browser (playwright isn't even installed for it).
+
+### Releasing
+
+Set `__version__` in `pcfetch/__init__.py`, commit it on `main`, then tag that
+commit and push the tag:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+`.github/workflows/publish.yml` lints, tests and builds the tagged commit,
+refuses a tag that is not on `main` or does not match the version built, and
+publishes to PyPI with trusted publishing (no token is stored). Running the
+workflow by hand (Actions → Publish → Run workflow) publishes to TestPyPI
+instead.

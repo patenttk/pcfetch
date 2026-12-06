@@ -1,0 +1,116 @@
+# Publish pcfetch to PyPI. Inside the repository it was developed in, this file
+# is inert (only the root .github runs there); in github.com/patenttk/pcfetch a
+# pushed tag `vX.Y.Z` publishes that version to PyPI, and a manual run
+# (Actions → Publish → Run workflow) publishes to TestPyPI instead.
+#
+# Trusted publishing: no token is stored anywhere. PyPI trusts THIS FILE, BY
+# NAME, in that repository, running in the named environment — so renaming the
+# file or either environment breaks publishing until the publisher registered
+# on PyPI (and TestPyPI) is changed to match.
+name: Publish
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Never cancel an upload half-done.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the ancestry check below reads main's history
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt build twine
+      - run: ruff check . && ruff format --check .
+      - run: python -m pytest -q
+
+      # A tag can point at any commit, including one CI never saw.
+      - name: The tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::$GITHUB_REF_NAME is not on main. Releases are cut from main."
+            exit 1
+          }
+
+      - run: python -m build
+
+      # Read the version off what was BUILT, not off the source, so the check
+      # cannot disagree with what is about to be uploaded.
+      - name: The tag names the version that was built
+        if: github.ref_type == 'tag'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for file in dist/*; do
+            case "${file#dist/}" in
+              "pcfetch-$version.tar.gz" | "pcfetch-$version-"*.whl) ;;
+              *)
+                echo "::error::Tag $GITHUB_REF_NAME does not match ${file#dist/}. Set __version__ in pcfetch/__init__.py and tag that commit."
+                exit 1
+                ;;
+            esac
+          done
+
+      - run: twine check --strict dist/*
+      - name: The wheel installs and its command starts
+        run: |
+          pip install dist/*.whl
+          cd "$RUNNER_TEMP" && pcfetch --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # The only job that can publish, so it checks out nothing and runs no code of
+  # ours: it uploads the files the build job made. The action is pinned to a
+  # commit because this job holds the credential.
+  pypi:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pcfetch/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/pcfetch/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      # TestPyPI refuses a version it already holds, like PyPI: bump
+      # __version__ (e.g. to 0.2.0.dev1) before rehearsing again.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
