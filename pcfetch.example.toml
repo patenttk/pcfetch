@@ -31,7 +31,7 @@ password = "keyring:pcfetch/docketing@firm.example"  # pragma: allowlist secret
 # asks at the terminal (for `probe`, or an account whose factor is email/SMS —
 # which then cannot run unattended).
 mfa = "totp"
-totp_secret = "env:PCFETCH_TOTP_SECRET"  # pragma: allowlist secret
+totp_secret = "keyring:pcfetch-totp/docketing@firm.example"  # pragma: allowlist secret
 
 # Which entry to choose when Okta lists several ways to verify (a regular
 # expression, case-insensitive, matched against the entry's label). USPTO calls

@@ -114,6 +114,86 @@ administrator installed is not there for a service account, so run
 the account the scheduler uses. After upgrading pcfetch, run it again: each
 Playwright release expects its own browser build.
 
+### The verification code
+
+USPTO calls the authenticator-app method **Mobile Authenticator**. When
+enrolling it, choose "can't scan the code?" (or similar) to reveal the key,
+store that key with the password (next section), and scan the QR code with a
+phone too if a person should be able to sign in by hand. `pcfetch totp` prints
+the current code so you can compare it with the phone. Okta Verify and
+FastPass are never used: they answer on a device, not with a code.
+
+### Store the password and the key in the keychain
+
+The example config reads both secrets from the operating system's credential
+store (the macOS Keychain, or the Windows Credential Manager) through
+`keyring:` references:
+
+```toml
+[account]
+username    = "docketing@firm.example"
+password    = "keyring:pcfetch/docketing@firm.example"
+totp_secret = "keyring:pcfetch-totp/docketing@firm.example"
+```
+
+A reference is `keyring:SERVICE/USERNAME`. The service names are yours to
+choose, as long as the config and the keychain agree; the username is the
+USPTO account's.
+
+1. **Work as the account the scheduler runs as.** Keychain entries belong to
+   one user account, so entries you store as yourself are not there for the
+   scheduled job. On Windows, open a shell as it:
+   `runas /user:FIRM\svc-pcfetch powershell`. On a Mac, sign in as that user,
+   because the entries go in its login keychain.
+
+2. **Check that the account has a credential store:**
+
+   ```bash
+   /opt/pcfetch/.venv/bin/keyring --list-backends
+   ```
+
+   You want `macOS.Keyring` or `Windows.WinVaultKeyring` in the list. If it
+   shows only `fail` and `chainer`, there is no store to use: use `file:` or
+   `command:` references instead. That is usual on a Linux server, and a
+   systemd service cannot reach a desktop's keyring even where this lists
+   `SecretService`.
+
+3. **Store the password.** `keyring set` asks for it and does not show what
+   you type:
+
+   ```bash
+   /opt/pcfetch/.venv/bin/keyring set pcfetch docketing@firm.example
+   ```
+
+4. **Store the key** from enrolling Mobile Authenticator. Paste it as the
+   setup screen shows it; spaces and lower case are fine:
+
+   ```bash
+   /opt/pcfetch/.venv/bin/keyring set pcfetch-totp docketing@firm.example
+   ```
+
+   On Windows the command is `C:\pcfetch\.venv\Scripts\keyring`.
+
+5. **Check both without displaying them.** `pcfetch totp` should print the
+   code the phone shows, and `check` (next section) resolves the password.
+   Don't use `keyring get` to check: it prints the secret on screen.
+
+To replace an entry (a new password, a re-enrolled authenticator), run the
+same `keyring set` again as that account. `keyring del pcfetch
+docketing@firm.example` removes one.
+
+- **macOS:** a launch agent reads the login keychain while the account is
+  logged in (see [launchd](#macos-launchd)). Python created the entries, so
+  Python reads them without asking. If macOS ever asks whether Python may use
+  one (after Python is upgraded or the venv is rebuilt, say), choose **Always
+  Allow**. A scheduled run cannot answer that prompt, so after an upgrade run
+  `pcfetch check` by hand once. A login keychain set to lock after sleep or
+  inactivity is locked when the job runs.
+- **Windows:** the entries are listed in Credential Manager → Windows
+  Credentials as `pcfetch` and `pcfetch-totp`. A scheduled task can read them
+  only if it stores the account's password, as the task [below](#windows-task-scheduler)
+  does.
+
 ### Check it
 
 ```bash
@@ -123,18 +203,6 @@ Playwright release expects its own browser build.
 Run `check` as the scheduler's account. It resolves every secret (printing
 none of them), tests that both folders are writable, and starts the browser
 the way a run will. Then run `probe` to watch a full run in a visible browser.
-
-### The verification code
-
-USPTO calls the authenticator-app method **Mobile Authenticator**. When
-enrolling it, choose "can't scan the code?" (or similar) to reveal the key,
-store that key in your secret store, and scan the QR code with a phone too if
-a person should be able to sign in by hand. `pcfetch totp` prints the current
-code so you can compare it with the phone. Okta Verify and FastPass are never
-used: they answer on a device, not with a code.
-
-`keyring:` references are stored per account, like the browser. Create them as
-the account the scheduler uses.
 
 ## Commands
 
