@@ -88,6 +88,60 @@ class TestCommand:
         assert seen["argv"] == ["op", "read", "op://Firm/USPTO/password"]
         assert not seen["kwargs"].get("shell")
 
+
+class TestSplittingACommand:
+    """One rule on every platform, so this runs on a Mac exactly as on Windows.
+
+    Windows used to split with `shlex.split(posix=False)`, which keeps quote
+    characters INSIDE the word: `op` was handed `"op://Firm/USPTO/password"`,
+    quotes and all, and failed. POSIX splitting eats backslashes instead, which
+    is what that branch was avoiding.
+    """
+
+    def _argv(self, command: str) -> list[str]:
+        seen = {}
+
+        def runner(argv, **kwargs):
+            seen["argv"] = argv
+            return subprocess.CompletedProcess(argv, 0, stdout=SENTINEL, stderr="")
+
+        secrets.resolve(f"command:{command}", runner=runner)
+        return seen["argv"]
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "op read 'op://Firm/USPTO Account/password'",
+            'op read "op://Firm/USPTO Account/password"',
+        ],
+    )
+    def test_quotes_group_a_word_and_are_removed(self, command):
+        assert self._argv(command) == ["op", "read", "op://Firm/USPTO Account/password"]
+
+    def test_a_windows_path_keeps_its_backslashes(self):
+        assert self._argv(r"C:\tools\op.exe read x") == [r"C:\tools\op.exe", "read", "x"]
+
+    def test_a_quoted_windows_path_with_spaces_is_one_word(self):
+        assert self._argv(r'"C:\Program Files\1Password CLI\op.exe" read x') == [
+            r"C:\Program Files\1Password CLI\op.exe",
+            "read",
+            "x",
+        ]
+
+    def test_a_hash_is_part_of_a_word_not_a_comment(self):
+        assert self._argv("vault-cli get secret#password") == [
+            "vault-cli",
+            "get",
+            "secret#password",
+        ]
+
+    def test_an_unclosed_quote_is_a_secret_error(self):
+        def runner(argv, **kwargs):  # pragma: no cover - must not be reached
+            raise AssertionError("ran a command that could not be split")
+
+        with pytest.raises(secrets.SecretError, match="quote"):
+            secrets.resolve("command:op read 'op://Firm/USPTO/password", runner=runner)
+
     def test_a_failing_command_reports_its_status_and_never_its_output(self):
         def runner(argv, **kwargs):
             return subprocess.CompletedProcess(argv, 3, stdout=SENTINEL, stderr="denied")

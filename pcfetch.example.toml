@@ -23,6 +23,8 @@ username = "docketing@firm.example"
 
 # Secret REFERENCES, never the secrets themselves — the tool refuses a literal:
 #   env:NAME | file:/path | keyring:SERVICE/USERNAME | command:op read op://Vault/USPTO/password
+# In command:, quote a word holding spaces with '…' or "…"; backslashes are
+# ordinary characters, so a Windows path needs no escaping.
 password = "keyring:pcfetch/docketing@firm.example"  # pragma: allowlist secret
 
 # "totp" reads codes from the authenticator's enrollment key below; "prompt"

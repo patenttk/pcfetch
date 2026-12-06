@@ -7,6 +7,10 @@ Four schemes:
     keyring:SERVICE/USERNAME      the OS credential store (`pip install keyring`)
     command:op read op://v/i/f    a command's stdout — 1Password, `pass`, a vault CLI
 
+A command is split into words the same way on every platform
+(`split_command`): quote a word holding spaces with '…' or "…", and a
+backslash is an ordinary character, so a Windows path needs no escaping.
+
 A literal is refused. A config file holding the password and the TOTP seed is
 the shared account USPTO's Terms of Use name as grounds for suspension, and the
 point of the reference is that reading the config is not enough to sign in.
@@ -30,6 +34,22 @@ COMMAND_TIMEOUT_SECONDS = 30
 
 class SecretError(Exception):
     """A reference that could not be resolved. The message names the reference, never a value."""
+
+
+def split_command(text: str) -> list[str]:
+    """A `command:` reference's argv, by one rule on every platform.
+
+    Not `shlex.split`: in POSIX mode it eats a Windows path's backslashes, and
+    in non-POSIX mode it keeps quote characters inside the word, so `op` was
+    handed `"op://Vault/Item/field"` with its quotes. Quotes group and are
+    removed; nothing escapes and nothing is a comment (`#` is common in vault
+    paths). Raises ValueError on an unclosed quote.
+    """
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    return list(lexer)
 
 
 def is_reference(value: str) -> bool:
@@ -100,7 +120,10 @@ def resolve(
         return value
 
     # command:
-    argv = shlex.split(rest, posix=os.name != "nt")
+    try:
+        argv = split_command(rest)
+    except ValueError:
+        raise SecretError("secret command has an unclosed quote") from None
     try:
         completed = runner(  # nosec B603 - an argv from the admin's config, never a shell
             argv,
