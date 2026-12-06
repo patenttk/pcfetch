@@ -1,0 +1,48 @@
+# CI for pcfetch as its own repository. Inside the repository it was developed
+# in, this file is inert (only the root .github runs there) and that
+# repository's ci-pcfetch.yml does the same job.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      # requirements-dev.txt carries no playwright: the suite starts no browser.
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      # Prove the wheel builds and its `pcfetch` command starts.
+      - name: Build and install the package
+        shell: bash
+        run: |
+          pip wheel --no-deps -w "$RUNNER_TEMP/dist" .
+          pip install --no-deps "$RUNNER_TEMP"/dist/pcfetch-*.whl
+          cd "$RUNNER_TEMP" && pcfetch --version
