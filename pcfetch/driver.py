@@ -42,6 +42,7 @@ import logging
 import re
 import shutil
 import uuid
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -132,6 +133,42 @@ class SignInRefused(DriverError):
     """Okta said no. Never retried in the same run."""
 
 
+class PatentCenterProblem(DriverError):
+    """The browser started, but Patent Center would not serve it."""
+
+
+def count_script(statuses: Counter, response) -> None:
+    """Count one response if it is one of Patent Center's own scripts.
+
+    The page address is no evidence either way: Patent Center is an S3-hosted
+    app, and a deep link such as /workbench/applications answers HTTP 403 even
+    when everything works. Its scripts are what a working load gets back.
+    """
+    parts = urlsplit(response.url)
+    if parts.hostname == PATENT_CENTER_HOST and parts.path.endswith(".js"):
+        statuses[response.status] += 1
+
+
+def script_refusal(statuses: Counter, *, headless: bool) -> str | None:
+    """Why the page cannot start, if Patent Center refused every script it asked for.
+
+    Measured 2026-12-06, the same minute on the same machine: a headless
+    Chromium got its 13 scripts back as HTTP 403 and stayed blank, while a
+    headed one got 21 x 200 and went on to sign-in.
+    """
+    refused = sum(n for status, n in statuses.items() if status >= 400)
+    served = sum(n for status, n in statuses.items() if status < 400)
+    if not refused or served:
+        return None
+    if headless:
+        return (
+            "Patent Center refused its scripts to the headless browser (HTTP 403); "
+            "set [browser] headless = false"
+        )
+    codes = ", ".join(str(status) for status in sorted(statuses))
+    return f"Patent Center is not serving its own scripts (HTTP {codes}); the problem is on USPTO's side"
+
+
 def is_patent_center(url: str) -> bool:
     return urlsplit(url).hostname == PATENT_CENTER_HOST
 
@@ -218,12 +255,28 @@ def launch_options(browser) -> dict:
     return launch
 
 
+def context_options() -> dict:
+    """The browser context a run signs in from, and `check` loads Patent Center in."""
+    return {
+        "accept_downloads": True,
+        "locale": "en-US",
+        "viewport": {"width": 1440, "height": 1000},
+    }
+
+
+def _first_line(exc: Exception) -> str:
+    # Playwright appends a boxed banner or a call log; the first line is the fact.
+    return (str(exc).strip().splitlines() or ["no reason given"])[0]
+
+
 def check_browser(config) -> str:
-    """Start the configured browser, close it, and say what started.
+    """Start the configured browser, load Patent Center in it, and say what happened.
 
     Playwright's own Chromium is downloaded per user, so one an administrator
     installed is absent for the account the scheduler runs as; `check`, run as
     that account, is where that should surface rather than the first 6 a.m. run.
+    Loading the workbench anonymously (it only redirects to sign-in) catches a
+    browser Patent Center will not serve its app to, such as a headless one.
     """
     sync_playwright, PlaywrightError = load_playwright()
     name = config.browser.channel or "Playwright's Chromium"
@@ -231,12 +284,27 @@ def check_browser(config) -> str:
         try:
             browser = playwright.chromium.launch(**launch_options(config.browser))
         except PlaywrightError as exc:
-            # Playwright appends a boxed banner; the first line is the fact.
-            first = (str(exc).strip().splitlines() or ["no reason given"])[0]
-            raise DriverError(f"{name} did not start: {first}") from None
+            raise DriverError(f"{name} did not start: {_first_line(exc)}") from None
         try:
+            page = browser.new_context(**context_options()).new_page()
+            statuses: Counter = Counter()
+            page.on("response", lambda response: count_script(statuses, response))
+            try:
+                page.goto(
+                    WORKBENCH_APPLICATIONS_URL,
+                    wait_until="load",
+                    timeout=config.browser.timeout_seconds * 1000,
+                )
+            except PlaywrightError as exc:
+                raise PatentCenterProblem(
+                    f"Patent Center did not answer: {_first_line(exc)}"
+                ) from None
+            reason = script_refusal(statuses, headless=config.browser.headless)
+            if reason:
+                raise PatentCenterProblem(reason)
             mode = "headless" if config.browser.headless else "headed"
-            return f"{name} {browser.version} ({mode})"
+            served = sum(n for status, n in statuses.items() if status < 400)
+            return f"{name} {browser.version} ({mode}); Patent Center served its app ({served} scripts)"
         finally:
             browser.close()
 
@@ -266,6 +334,7 @@ class PatentCenterSession:
         self.timeout_ms = config.browser.timeout_seconds * 1000
         self.download_timeout_ms = config.browser.download_timeout_seconds * 1000
         self._playwright = None
+        self._scripts: Counter = Counter()
         self._browser = None
         self._context = None
         self.page = None
@@ -281,13 +350,10 @@ class PatentCenterSession:
             self._browser = self._playwright.chromium.launch(**launch)
             # A fresh context every run: no saved session. The terms require a
             # log-off at the end of each one, so there is nothing to resume.
-            self._context = self._browser.new_context(
-                accept_downloads=True,
-                locale="en-US",
-                viewport={"width": 1440, "height": 1000},
-            )
+            self._context = self._browser.new_context(**context_options())
             self._context.set_default_timeout(self.timeout_ms)
             self.page = self._context.new_page()
+            self.watch_scripts()
         except Exception:
             self._close()
             raise
@@ -561,7 +627,17 @@ class PatentCenterSession:
         download.save_as(target)
         return target, download.suggested_filename
 
+    def watch_scripts(self) -> None:
+        """Count how Patent Center answers its own scripts (`script_refusal`)."""
+        self.page.on("response", lambda response: count_script(self._scripts, response))
+
     def _reload(self, what: str, stall: StallWatch) -> None:
+        # A page whose scripts were all refused is not stalled; reloading it
+        # asks again for what was just refused, so say what happened instead.
+        reason = script_refusal(self._scripts, headless=self.headless)
+        if reason:
+            raise PatentCenterProblem(reason)
+        self._scripts.clear()
         logger.warning(
             "Patent Center showed nothing on %s for %.0fs; reloading (%d of %d)",
             what,

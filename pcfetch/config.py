@@ -72,7 +72,8 @@ class ApplicationsConfig:
 
 @dataclass(frozen=True)
 class BrowserConfig:
-    headless: bool = True
+    #: Off: Patent Center refuses its scripts to a headless browser (2026-12-06).
+    headless: bool = False
     #: None for Playwright's bundled Chromium; "chrome" or "msedge" to drive an
     #: installed browser instead.
     channel: str | None = None
@@ -242,7 +243,7 @@ def load_config(path: Path | str) -> Config:
 
     br = read.table("browser")
     b = BrowserConfig(
-        headless=read.get(br, "browser", "headless", bool, True),
+        headless=read.get(br, "browser", "headless", bool, False),
         channel=read.get(br, "browser", "channel", str),
         timeout_seconds=read.get(br, "browser", "timeout_seconds", int, 60),
         download_timeout_seconds=read.get(br, "browser", "download_timeout_seconds", int, 600),

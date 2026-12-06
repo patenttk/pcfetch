@@ -102,11 +102,19 @@ example from the clone.
 
 ### The browser
 
-| Platform | Use                                                                      | Setup                                                                              |
-| -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| Windows  | Microsoft Edge, usually already installed and kept up to date by Windows | `[browser] channel = "msedge"`                                                     |
-| macOS    | Google Chrome, if it is installed; otherwise Playwright's Chromium       | `channel = "chrome"`, or `playwright install chromium`                             |
-| Linux    | Playwright's Chromium                                                    | `playwright install chromium`, and once as root `playwright install-deps chromium` |
+**A run shows a browser window.** Patent Center refuses its scripts to a
+headless browser (they come back HTTP 403 and the page stays blank), so
+pcfetch opens a real window for the minute or two a run takes. The scheduled
+job therefore needs a desktop to open it on: a logged-in session on a Mac or
+Windows machine, or a virtual display on Linux (see
+[Schedule it](#schedule-it)). `check` loads Patent Center and says whether it
+served the browser.
+
+| Platform | Use                                                                      | Setup                                                                                                   |
+| -------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Windows  | Microsoft Edge, usually already installed and kept up to date by Windows | `[browser] channel = "msedge"`                                                                          |
+| macOS    | Google Chrome, if it is installed; otherwise Playwright's Chromium       | `channel = "chrome"`, or `playwright install chromium`                                                  |
+| Linux    | Playwright's Chromium, in a virtual display                              | `playwright install chromium`; once as root, `playwright install-deps chromium` and `apt install xvfb` |
 
 Playwright's own Chromium is downloaded **per user account**. A copy the
 administrator installed is not there for a service account, so run
@@ -201,8 +209,9 @@ docketing@firm.example` removes one.
 ```
 
 Run `check` as the scheduler's account. It resolves every secret (printing
-none of them), tests that both folders are writable, and starts the browser
-the way a run will. Then run `probe` to watch a full run in a visible browser.
+none of them), tests that both folders are writable, starts the browser the
+way a run will, and loads Patent Center in it (without signing in) to confirm
+Patent Center serves that browser. Then run `probe` to watch a full run.
 
 ## Commands
 
@@ -211,7 +220,7 @@ the way a run will. Then run `probe` to watch a full run in a visible browser.
 | `run`               | Fetch, check, publish, prune, report. What the scheduler calls.                                                                               |
 | `plan`              | The next correspondence window and what would be pruned. No browser, no writes.                                                               |
 | `prune [--dry-run]` | Apply the retention policy now.                                                                                                               |
-| `check`             | Validate the config, resolve every secret (printing none), test both folders, start the browser.                                              |
+| `check`             | Validate the config, resolve every secret (printing none), test both folders, start the browser and load Patent Center in it.                 |
 | `probe [--pause]`   | Every step in a visible browser. Downloads go to `state/probe/` and are not published. `--pause` opens the Playwright inspector at each step. |
 | `totp`              | Print the current verification code.                                                                                                          |
 
@@ -266,10 +275,9 @@ launchctl kickstart -k gui/$(id -u)/org.example.pcfetch    # run it now
 ```
 
 A Mac that was asleep at 6:17 runs the job when it wakes; cron would skip it.
-To run with nobody logged in, install the same plist in `/Library/LaunchDaemons`
-(owned by root, mode 644) with a `UserName` key naming the account, and
-bootstrap it into `system` instead of `gui/…`. A daemon has no unlocked
-keychain, so use `file:` or `command:` references there.
+Keep it a launch agent, with the account logged in: the browser window needs
+that account's desktop, and `keyring:` references need its unlocked keychain.
+A launch daemon has neither.
 
 ### Windows: Task Scheduler
 
@@ -296,8 +304,14 @@ Start-ScheduledTask -TaskName "pcfetch"    # run it now
   task does not get the interactive user's mapped drives.
 - To run `check`, `totp` or `playwright install` as that account, open a shell
   as it: `runas /user:FIRM\svc-pcfetch powershell`.
+- The browser opens a window. If a run the task starts fails where one started
+  from your own session works, set the task to **Run only when user is logged
+  on** (Task Scheduler, the task's General tab) and keep the account signed in.
 
 ### Linux: systemd
+
+A server has no display for the browser's window, so the run gets a virtual
+one from Xvfb (`apt install xvfb`, or your distribution's package):
 
 ```ini
 # /etc/systemd/system/pcfetch.service
@@ -309,7 +323,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 User=pcfetch
-ExecStart=/opt/pcfetch/.venv/bin/pcfetch --config /opt/pcfetch/pcfetch.toml run
+ExecStart=/usr/bin/xvfb-run -a /opt/pcfetch/.venv/bin/pcfetch --config /opt/pcfetch/pcfetch.toml run
 ```
 
 ```ini
@@ -338,7 +352,7 @@ Fine on an always-on Linux server. On a Mac use launchd instead: cron skips
 runs while the machine sleeps.
 
 ```cron
-17 6 * * * /opt/pcfetch/.venv/bin/pcfetch --config /opt/pcfetch/pcfetch.toml run
+17 6 * * * /usr/bin/xvfb-run -a /opt/pcfetch/.venv/bin/pcfetch --config /opt/pcfetch/pcfetch.toml run
 ```
 
 ### Know when it stops

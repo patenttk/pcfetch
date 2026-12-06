@@ -98,6 +98,26 @@ class TestCheck:
         assert "Install msedge" in err
         assert 'set [browser] channel = "msedge"' not in err
 
+    def test_a_patent_center_refusal_is_not_reported_as_a_browser_to_install(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        from pcfetch import driver
+
+        path = setup(tmp_path, monkeypatch)
+
+        def refuse(config):
+            raise driver.PatentCenterProblem(
+                "Patent Center refused its scripts to the headless browser (HTTP 403); "
+                "set [browser] headless = false"
+            )
+
+        monkeypatch.setattr(driver, "check_browser", refuse)
+
+        assert cli.main(["--config", str(path), "check"]) == 2
+        err = capsys.readouterr().err
+        assert "patent center: FAILED" in err and "headless = false" in err
+        assert "playwright install" not in err
+
 
 class TestConfigErrors:
     def test_exit_2_with_the_reason(self, tmp_path, monkeypatch, capsys):

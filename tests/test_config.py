@@ -35,7 +35,8 @@ class TestDefaults:
         assert cfg.correspondence.overlap_days == 1
         assert cfg.correspondence.rollup is True
         assert cfg.applications.keep == 1
-        assert cfg.browser.headless is True
+        # Patent Center refuses its scripts to a headless browser (seen 2026-12-06).
+        assert cfg.browser.headless is False
         assert cfg.heartbeat_url is None
 
     def test_an_absolute_folder_is_kept(self, tmp_path):

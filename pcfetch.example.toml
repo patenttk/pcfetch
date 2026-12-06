@@ -61,7 +61,10 @@ enabled = true
 keep = 1
 
 [browser]
-headless = true
+# Patent Center refuses its scripts to a headless browser, so a run shows a
+# browser window for the minute or two it takes. `pcfetch check` loads Patent
+# Center and says whether it served the browser.
+headless = false
 # Unset: Playwright's own Chromium, which `playwright install chromium` downloads
 # for the account that runs it and no other. "msedge" (present on every Windows
 # machine, updated with it) or "chrome" drives an installed browser instead,

@@ -153,6 +153,10 @@ def cmd_check(config: Config, args) -> int:
 
     try:
         started = driver.check_browser(config)
+    except driver.PatentCenterProblem as exc:
+        # The browser started; installing one is not the fix.
+        print(f"patent center: FAILED — {exc}", file=sys.stderr)
+        ok = False
     except Exception as exc:  # noqa: BLE001 - a diagnostic reports whatever stopped it
         print(f"browser: FAILED — {exc}", file=sys.stderr)
         channel = config.browser.channel

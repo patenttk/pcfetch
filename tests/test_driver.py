@@ -69,11 +69,74 @@ class _FakePlaywrightError(Exception):
     pass
 
 
+WORKBENCH = "https://patentcenter.uspto.gov/workbench/applications"
+
+
+class _FakeResponse:
+    def __init__(self, url, status):
+        self.url, self.status = url, status
+
+
+class _FakePage:
+    """Serves the workbench as Patent Center does, recording what was asked of it.
+
+    The page address answers 403 even when the site is healthy (an S3-hosted
+    app's deep link); what tells a working load from a refused one is how the
+    site's own scripts answer, which is `script_status`.
+    """
+
+    def __init__(self, script_status=200, error=None):
+        self.script_status, self.error = script_status, error
+        self.handlers = []
+        self.visited: list[str] = []
+        self.reloads = 0
+        self.url = "about:blank"
+
+    def on(self, event, handler):
+        if event == "response":
+            self.handlers.append(handler)
+
+    def _serve(self, url):
+        self.url = url
+        answers = [
+            _FakeResponse(url, 403),
+            _FakeResponse("https://patentcenter.uspto.gov/main-ABC123.js", self.script_status),
+            _FakeResponse("https://patentcenter.uspto.gov/chunk-DEF456.js", self.script_status),
+            _FakeResponse("https://components.uspto.gov/json/menu.js", 200),
+        ]
+        for response in answers:
+            for handler in self.handlers:
+                handler(response)
+        return answers[0]
+
+    def goto(self, url, **kwargs):
+        self.visited.append(url)
+        if self.error:
+            raise self.error
+        return self._serve(url)
+
+    def reload(self, **kwargs):
+        self.reloads += 1
+        return self._serve(self.url)
+
+
 class _FakeBrowser:
     version = "141.0.7390.37"
 
-    def __init__(self):
+    def __init__(self, script_status=200, error=None):
         self.closed = False
+        self.page = _FakePage(script_status, error)
+        self.context_options = None
+
+    def new_context(self, **kwargs):
+        self.context_options = kwargs
+        browser = self
+
+        class Context:
+            def new_page(self):
+                return browser.page
+
+        return Context()
 
     def close(self):
         self.closed = True
@@ -127,7 +190,7 @@ class TestCheckingTheBrowser:
 
         started = driver.check_browser(self._config(channel="msedge"))
 
-        assert calls["launch"] == {"headless": True, "channel": "msedge"}
+        assert calls["launch"] == {"headless": False, "channel": "msedge"}
         assert browser.closed and calls["stopped"]
         assert "msedge" in started and browser.version in started
 
@@ -165,11 +228,136 @@ class TestCheckingTheBrowser:
         from pcfetch import driver
         from pcfetch.config import BrowserConfig
 
-        assert driver.launch_options(BrowserConfig()) == {"headless": True}
-        assert driver.launch_options(BrowserConfig(channel="chrome", headless=False)) == {
-            "headless": False,
+        assert driver.launch_options(BrowserConfig()) == {"headless": False}
+        assert driver.launch_options(BrowserConfig(channel="chrome", headless=True)) == {
+            "headless": True,
             "channel": "chrome",
         }
+
+    def test_loads_patent_center_and_passes_when_its_scripts_arrive(self, monkeypatch):
+        """The page address answers 403 when all is well; that must not fail `check`."""
+        from pcfetch import driver
+
+        browser = _FakeBrowser(script_status=200)
+        _fake_playwright(monkeypatch, lambda: browser)
+
+        started = driver.check_browser(self._config())
+
+        assert browser.page.visited == [driver.WORKBENCH_APPLICATIONS_URL]
+        assert browser.context_options == driver.context_options()
+        assert "Patent Center served its app" in started
+        assert browser.closed
+
+    def test_a_headless_browser_refused_its_scripts_is_told_to_run_headed(self, monkeypatch):
+        """Measured 2026-12-06: headless got 13 x 403 for the scripts, headed 21 x 200."""
+        from pcfetch import driver
+
+        browser = _FakeBrowser(script_status=403)
+        _fake_playwright(monkeypatch, lambda: browser)
+
+        with pytest.raises(driver.PatentCenterProblem, match=r"headless = false"):
+            driver.check_browser(self._config(headless=True))
+        assert browser.closed
+
+    def test_a_visible_browser_refused_its_scripts_blames_patent_center(self, monkeypatch):
+        from pcfetch import driver
+
+        _fake_playwright(monkeypatch, lambda: _FakeBrowser(script_status=403))
+
+        with pytest.raises(driver.PatentCenterProblem) as caught:
+            driver.check_browser(self._config(headless=False))
+        assert "HTTP 403" in str(caught.value)
+        assert "headless = false" not in str(caught.value)
+
+    def test_no_answer_from_patent_center_is_a_patent_center_problem(self, monkeypatch):
+        from pcfetch import driver
+
+        error = _FakePlaywrightError("Page.goto: net::ERR_NAME_NOT_RESOLVED at x\n=== logs ===")
+        browser = _FakeBrowser(error=error)
+        _fake_playwright(monkeypatch, lambda: browser)
+
+        with pytest.raises(driver.PatentCenterProblem) as caught:
+            driver.check_browser(self._config())
+        assert "ERR_NAME_NOT_RESOLVED" in str(caught.value)
+        assert "===" not in str(caught.value)
+        assert browser.closed
+
+
+class TestJudgingALoadByItsScripts:
+    def test_scripts_all_refused_is_a_refusal(self):
+        from collections import Counter
+
+        from pcfetch import driver
+
+        assert "headless = false" in driver.script_refusal(Counter({403: 13}), headless=True)
+        assert "HTTP 403" in driver.script_refusal(Counter({403: 13}), headless=False)
+
+    @pytest.mark.parametrize(
+        "statuses",
+        [{200: 21}, {200: 20, 403: 1}, {304: 21}, {}],
+        ids=["served", "one-optional-chunk-missing", "from-cache", "nothing-yet"],
+    )
+    def test_anything_served_is_not_a_refusal(self, statuses):
+        from collections import Counter
+
+        from pcfetch import driver
+
+        assert driver.script_refusal(Counter(statuses), headless=True) is None
+
+    def test_only_patent_centers_own_scripts_are_counted(self):
+        from collections import Counter
+
+        from pcfetch import driver
+
+        statuses = Counter()
+        for url, status in [
+            ("https://patentcenter.uspto.gov/workbench/applications", 403),  # the page
+            ("https://patentcenter.uspto.gov/styles-X.css", 403),  # not a script
+            ("https://components.uspto.gov/json/menu.js", 403),  # another site
+            ("https://patentcenter.uspto.gov/main-ABC.js", 200),
+        ]:
+            driver.count_script(statuses, _FakeResponse(url, status))
+        assert statuses == Counter({200: 1})
+
+
+class TestARefusedRunStopsAndSaysWhy:
+    """Not two reloads and "it may be down": the scripts already said what happened."""
+
+    def _session(self, tmp_path, page, *, headless):
+        from types import SimpleNamespace
+
+        from pcfetch import driver
+        from pcfetch.config import BrowserConfig
+
+        config = SimpleNamespace(
+            browser=BrowserConfig(headless=headless),
+            account=SimpleNamespace(authenticator="Mobile Authenticator"),
+        )
+        session = driver.PatentCenterSession(config, None, tmp_path)
+        session.page = page
+        session.watch_scripts()
+        return session
+
+    def test_a_stalled_page_whose_scripts_were_refused_is_not_reloaded(self, tmp_path):
+        from pcfetch import driver
+
+        page = _FakePage(script_status=403)
+        session = self._session(tmp_path, page, headless=True)
+        page.goto(WORKBENCH)
+
+        with pytest.raises(driver.PatentCenterProblem, match=r"headless = false"):
+            session._reload("the workbench", driver.StallWatch("the workbench"))
+        assert page.reloads == 0
+
+    def test_a_stalled_page_whose_scripts_arrived_is_reloaded_as_before(self, tmp_path):
+        from pcfetch import driver
+
+        page = _FakePage(script_status=200)
+        session = self._session(tmp_path, page, headless=False)
+        page.goto(WORKBENCH)
+
+        session._reload("the workbench", driver.StallWatch("the workbench"))
+        assert page.reloads == 1
 
 
 class TestSignInPages:
