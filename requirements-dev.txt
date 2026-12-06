@@ -1,0 +1,8 @@
+# The test suite and the linter. Deliberately WITHOUT playwright: nothing under
+# tests/ starts a browser — `pcfetch.driver` imports playwright only when a
+# session opens, and tests/test_driver.py holds it to that — so CI installs a
+# few small wheels instead of a browser toolchain. The runtime dependencies are
+# declared in pyproject.toml (tests/test_packaging.py holds them complete).
+defusedxml==0.7.1
+pytest==9.2.0
+ruff==0.15.7

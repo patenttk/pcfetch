@@ -1,0 +1,84 @@
+# pcfetch installs as an ordinary Python package with one command, `pcfetch`.
+# Runtime dependencies are declared here and only here; requirements-dev.txt is
+# the test and lint set, which deliberately omits playwright.
+
+[build-system]
+requires = ["hatchling>=1.27"]  # 1.27: PEP 639 `license` expressions
+build-backend = "hatchling.build"
+
+[project]
+name = "pcfetch"
+dynamic = ["version"]
+description = "Keep a shared folder of USPTO Patent Center's Applications and Correspondence XML exports current."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Brown Dog Software LLC" }]
+requires-python = ">=3.12"
+dependencies = [
+    "defusedxml>=0.7.1,<1",
+    # Floor = the version probed live against Patent Center. Each Playwright
+    # release pins its own browser build, so after upgrading run
+    # `playwright install chromium` again (unless [browser] channel is set).
+    "playwright>=1.65,<2",
+]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Legal Industry",
+    "Intended Audience :: System Administrators",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
+
+[project.optional-dependencies]
+# Only for `keyring:` secret references. Not required, because a headless Linux
+# server usually has no keyring backend; the Windows Credential Manager and the
+# macOS Keychain work out of the box.
+keyring = ["keyring>=25.7"]
+
+[project.scripts]
+pcfetch = "pcfetch.cli:main"
+
+[tool.hatch.version]
+path = "pcfetch/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pcfetch"]
+
+[tool.hatch.build.targets.sdist]
+# A real config names the account and where its secrets live, and state/ holds
+# client data. Excluded by name, not only by .gitignore, so building from a
+# configured working copy cannot ship either.
+exclude = ["/.venv", "/state", "/pcfetch.toml", "/dist"]
+
+# pytest runs from this directory with `pythonpath = "."`, so the suite imports
+# the package without installing it. Inside a larger repository this file also
+# stops pytest walking up to a parent configuration.
+[tool.pytest.ini_options]
+pythonpath = "."
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "--strict-markers --tb=short"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "D"]
+ignore = [
+    "E501",  # line length is the formatter's job
+    "D100", "D101", "D102", "D103", "D104", "D105", "D107",  # docstrings where they say something
+    "D203",  # conflicts with D211
+    "D205",
+    "D213",  # conflicts with D212
+    "D400",
+    "D401",
+    "D417",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401", "F403"]
+"tests/**/*.py" = ["D", "E402", "E722", "B017", "F811", "F403", "F405"]

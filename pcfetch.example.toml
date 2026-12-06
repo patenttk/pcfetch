@@ -1,0 +1,75 @@
+# pcfetch — copy to pcfetch.toml and edit. Every key is shown with its default;
+# only [output].folder and the [account] keys are required.
+#
+# Run `pcfetch check` after editing, as the account the scheduler will use: it
+# resolves every secret (and prints none of them), tests that both folders are
+# writable, and starts the browser.
+
+[output]
+# The shared folder the exports are published into, and that readers point at.
+# A UNC path or a mount point; it must already exist — the tool never creates
+# it, because a missing share is an unmounted share.
+folder = "/srv/patent-center"
+
+# Private to this server: the manifest, the log, staging, and screenshots of
+# any failed run (which show client matters). Must not be inside `folder`.
+# Relative paths are read from this file's directory.
+state_dir = "state"
+
+[account]
+# A sponsored SUPPORT-STAFF account for a named person, never a practitioner's.
+# See README.md → "The account".
+username = "docketing@firm.example"
+
+# Secret REFERENCES, never the secrets themselves — the tool refuses a literal:
+#   env:NAME | file:/path | keyring:SERVICE/USERNAME | command:op read op://Vault/USPTO/password
+password = "keyring:pcfetch/docketing@firm.example"  # pragma: allowlist secret
+
+# "totp" reads codes from the authenticator's enrollment key below; "prompt"
+# asks at the terminal (for `probe`, or an account whose factor is email/SMS —
+# which then cannot run unattended).
+mfa = "totp"
+totp_secret = "env:PCFETCH_TOTP_SECRET"  # pragma: allowlist secret
+
+# Which entry to choose when Okta lists several ways to verify (a regular
+# expression, case-insensitive, matched against the entry's label). USPTO calls
+# the authenticator-app method "Mobile Authenticator". Okta Verify and FastPass
+# are never chosen, whatever this says: they answer on a device, not with a code.
+authenticator = "Mobile Authenticator|Google Authenticator|Authenticator app"
+
+[correspondence]
+enabled = true
+# Published correspondence files are kept this long after their window ends.
+# 18 months is roughly the publication window: past it, a matter has usually
+# published and its file wrapper is public.
+retention_months = 18
+# Each window starts this many days before the last one ended.
+overlap_days = 1
+# Patent Center's correspondence filter reaches back 90 days and no further.
+lookback_days = 90
+# The first run asks for this many days (default: lookback_days).
+initial_days = 90
+# Once a month, fetch last month whole so the dailies it contains can be pruned
+# and a new seat reads ~18 files instead of ~550.
+rollup = true
+
+[applications]
+enabled = true
+# The newest N exports are kept per customer number.
+keep = 1
+
+[browser]
+headless = true
+# Unset: Playwright's own Chromium, which `playwright install chromium` downloads
+# for the account that runs it and no other. "msedge" (present on every Windows
+# machine, updated with it) or "chrome" drives an installed browser instead,
+# with nothing to download.
+# channel = "msedge"
+timeout_seconds = 60
+download_timeout_seconds = 600
+
+[notify]
+# Pinged on every successful run; the fail URL on a failed one. A dead-man's
+# switch (healthchecks.io, Better Stack, Cronitor…) alerts when pings STOP.
+# heartbeat_url = "https://hc-ping.com/<uuid>"
+# heartbeat_fail_url defaults to heartbeat_url + "/fail".
